@@ -290,16 +290,23 @@ class QtTests(unittest.TestCase):
         self.assertEqual([w.text() for w in metrics()], ['403','377','351','324','305','292','287','251'])
         self.assertIn('A 方', metrics()[0].accessibleName())
         self.assertIn('B 方', metrics()[3].accessibleName())
+        from opening_turn_widgets import OpeningTurnStrip
+        forecast = OpeningTurnStrip()
+        self.addCleanup(forecast.deleteLater)
+        forecast.resize(strip.width(), strip.height())
+        forecast.set_rows(strip.rows, strip.own_team, strip.portraits)
+        strip = forecast
         strip.forecast.click()
         QTest.qWait(50)
         values = metrics()
         self.assertEqual(values[-1].text(), '100%')
         self.assertEqual(strip.title.text(), '首次到线')
         self.assertIn('面板速度 377', values[-1].accessibleName())
-        self.assertIn('+8 个百分点', values[-1].accessibleName())
+        self.assertIn('开场 16%', values[-1].accessibleName())
+        self.assertIn('戍卫触发梦引 · +8 个百分点', values[-1].accessibleName())
         self.assertIn('预计先到 100%', values[-1].accessibleName())
-        self.assertEqual(values[-2].text(), '98.3%')
-        self.assertIn('+4 个百分点', next(w.accessibleName() for w in values if '351' in w.accessibleName()))
+        self.assertEqual(values[-2].text(), '93.7%')
+        self.assertIn('开场 8%', next(w.accessibleName() for w in values if '351' in w.accessibleName()))
         self.assertNotIn('梦引', next(w.accessibleName() for w in values if '324' in w.accessibleName()))
         tiles = [tile for tile, _ in strip.track.markers]
         self.assertTrue(all(left.geometry().right() < right.x() for left, right in zip(tiles, tiles[1:])))
@@ -307,6 +314,8 @@ class QtTests(unittest.TestCase):
 
         teams = copy.deepcopy(self.window.latest['teams'])
         teams['B'][0]['stats']['speed'] = 403
+        teams['B'][0]['manual'] = {'matrices': []}
+        teams['B'][3]['hero_id'] = 31251
         teams['A'][1]['manual'] = {'matrices': []}
         strip.set_roster(teams, 'B', {})
         self.assertEqual(strip.title.text(), '随机先动')
@@ -320,6 +329,349 @@ class QtTests(unittest.TestCase):
         self.assertEqual(strip.title.text(), '到线待定')
         self.assertTrue(all(w.text() == '—' for w in metrics()))
         self.assertEqual(self.archive.get(bid)['original']['teams'], battle['teams'])
+
+    def test_ss7_opening_dizzy_and_freya_advance_flows_into_simulator(self):
+        from turn_simulator_dialog import TurnSimulatorDialog
+
+        confirmed = [{'name': '戍卫', 'threshold': 8, 'confidence': '已对照样本'}]
+        units = {
+            'A': [
+                {'hero_id': 31253, 'hero_name': '芙蕾雅', 'stats': {'speed': 345},
+                 'matrix_effects_candidates': confirmed},
+                {'hero_id': 32902, 'hero_name': '女王·迪兹', 'stats': {'speed': 320},
+                 'matrix_effects_candidates': confirmed},
+                {'hero_id': 30051, 'hero_name': '多琪', 'stats': {'speed': 301},
+                 'matrix_effects_candidates': [{'name': '戍卫', 'threshold': 8, 'confidence': '候选'}]},
+            ],
+            'B': [{'hero_id': 12345, 'hero_name': '敌方', 'stats': {'speed': 400},
+                   'matrix_effects_candidates': confirmed}],
+        }
+        strip = self.window.opening_turn
+        strip.set_roster(units, 'A', {})
+        self.assertEqual([row.advance for row in strip.rows], [16, 33, 4, 0])
+        self.assertIn('迪兹开场自拉 · +25 个百分点', strip.rows[1].advance_description)
+        dialog = TurnSimulatorDialog(self.window, strip.rows, 'A')
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual([dialog.roster.cellWidget(row, 3).value() for row in range(4)],
+                         [16, 33, 4, 0])
+        self.assertIn('迪兹', dialog.actor.currentText())
+
+        units['A'].pop(0)
+        strip.set_roster(units, 'A', {})
+        dizzy = strip.rows[0]
+        self.assertEqual(dizzy.advance, 25)
+        self.assertEqual(dizzy.arrival * dizzy.speed, 75)
+
+    def test_turn_simulator_uses_displayed_roster_and_can_undo_doki(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        from turn_simulator_dialog import TurnSimulatorDialog
+
+        roster = {
+            'A': [
+                {'hero_id': 30051, 'hero_name': '多琪', 'stats': {'speed': 380}},
+                {'hero_id': 12345, 'hero_name': '队友', 'stats': {'speed': 300}},
+            ],
+            'B': [{'hero_id': 12346, 'hero_name': '敌人', 'stats': {'speed': 370}}],
+        }
+        self.window.opening_turn.set_roster(roster, 'A', {})
+        observed = {}
+
+        def interact():
+            dialog = QApplication.activeModalWidget()
+            if not isinstance(dialog, TurnSimulatorDialog):
+                return
+            try:
+                observed['roster'] = dialog.roster.rowCount()
+                observed['tab'] = dialog.tabs.tabText(dialog.tabs.currentIndex())
+                observed['opening'] = dialog.opening_summary.title.text()
+                observed['first'] = dialog.summary.text()
+                observed['enemy'] = dialog.meters.item(1, 0).text()
+                dialog.skill.setCurrentIndex(dialog.skill.findData('doki'))
+                dialog.play()
+                observed['eighth'] = '第 8 次' in dialog.log.toPlainText()
+                observed['overflow'] = dialog.meters.item(0, 2).text()
+                dialog.undo()
+                observed['undo'] = dialog.log.toPlainText()
+                observed['restored'] = dialog.summary.text()
+            finally:
+                dialog.reject()
+
+        QTimer.singleShot(0, interact)
+        self.window.turn_simulator_button.click()
+        self.assertEqual(self.window.turn_simulator_button.text(), '行动条分析')
+        self.assertEqual(observed['tab'], '首动推演')
+        self.assertEqual(observed['opening'], '首次到线')
+        self.assertEqual(observed['roster'], 3)
+        self.assertIn('多琪', observed['first'])
+        self.assertIn('敌人', observed['enemy'])
+        self.assertTrue(observed['eighth'])
+        self.assertGreater(float(observed['overflow'].rstrip('%')), 100)
+        self.assertEqual(observed['undo'], '')
+        self.assertEqual(observed['restored'], observed['first'])
+
+    def test_turn_simulator_offers_awakening_presets_and_durand_enemy_target(self):
+        from opening_turn import opening_units
+        from turn_simulator_dialog import TurnSimulatorDialog
+
+        teams = {
+            'A': [
+                {'hero_id': 46161, 'hero_name': '杜兰铎', 'stats': {'speed': 400}},
+                {'hero_id': 40186, 'hero_name': '幻音千明', 'stats': {'speed': 380}},
+            ],
+            'B': [{'hero_id': 30051, 'hero_name': '多琪', 'stats': {'speed': 390}}],
+        }
+        dialog = TurnSimulatorDialog(self.window, opening_units(teams), 'A')
+        self.addCleanup(dialog.deleteLater)
+        dialog.skill.setCurrentIndex(dialog.skill.findData('durand_push'))
+        self.assertEqual(dialog.target.count(), 1)
+        self.assertIn('多琪', dialog.target.currentText())
+        self.assertFalse(dialog.hits.isHidden())
+        dialog.skill.setCurrentIndex(dialog.skill.findData('durand'))
+        dialog.play()
+        self.assertIn('幻音千明', dialog.actor.currentText())
+        self.assertGreaterEqual(dialog.skill.findData('chiaki'), 0)
+        dialog.skill.setCurrentIndex(dialog.skill.findData('chiaki_awake'))
+        dialog.play()
+        self.assertIn('琴心慧首次触发', dialog.log.toPlainText())
+        self.assertIn('圣母颂', dialog.log.toPlainText())
+
+    def test_quick_turn_page_plans_separately_and_shows_ael_options(self):
+        from opening_turn import opening_units
+        from turn_simulator_dialog import TurnSimulatorDialog
+
+        teams = {
+            'A': [
+                {'hero_id': 46161, 'hero_name': '杜兰铎', 'stats': {'speed': 400}},
+                {'hero_id': 32601, 'hero_name': '艾莉尔', 'stats': {'speed': 360}},
+                {'hero_id': 31252, 'hero_name': '芙蕾雅', 'stats': {'speed': 180}},
+            ],
+            'B': [{'hero_id': 32051, 'hero_name': '克索司', 'stats': {'speed': 200}}],
+        }
+        dialog = TurnSimulatorDialog(self.window, opening_units(teams), 'A')
+        self.addCleanup(dialog.deleteLater)
+        old_state = dialog.runners
+        dialog.tabs.setCurrentWidget(dialog.quick)
+        actor, skill, *_ = dialog.quick.rows[0]
+        self.assertIsNone(actor.currentData())
+        self.assertGreaterEqual(skill.findData('manual'), 0)
+        self.assertGreaterEqual(skill.findData('durand'), 0)
+        skill.setCurrentIndex(skill.findData('durand'))
+
+        def set_first_move_buffs():
+            from PySide6.QtWidgets import QSpinBox
+            popup = QApplication.activeModalWidget()
+            try:
+                popup.findChild(QSpinBox, 'quickBuffGains2').setValue(1)
+                popup.findChild(QCheckBox, 'quickFlower0').setChecked(True)
+            finally:
+                popup.accept()
+
+        QTimer.singleShot(0, set_first_move_buffs)
+        dialog.quick.effect_buttons[0].click()
+        self.assertIn('梦引 +1', dialog.quick.effect_buttons[0].text())
+        actor, skill, _, crit, overflow, curtain = dialog.quick.rows[1]
+        actor.setCurrentIndex(actor.findData(1))
+        skill.setCurrentIndex(skill.findData('ael'))
+        self.assertTrue(curtain.isHidden())
+        dialog.quick.curtain.setChecked(True)
+        for check in (crit, overflow, curtain):
+            self.assertFalse(check.isHidden())
+            check.setChecked(True)
+        dialog.quick.run_button.click()
+        self.assertIn('杜兰铎 → 艾莉尔', dialog.quick.order.text())
+        self.assertEqual(dialog.quick.frames[-1][1][1].flower_seeds, 2)
+        first = next(state for title, state in dialog.quick.frames if title.startswith('己方第 1 动'))
+        self.assertEqual(first[0].flower_seeds, 1)
+        self.assertEqual(dialog.runners, old_state)
+        dialog.quick.slider.setValue(0)
+        self.assertIn('首位到线', dialog.quick.frame_label.text())
+        self.assertNotIn('花种', dialog.quick.frame_label.text())
+
+    def test_quick_full_conditions_match_detailed_and_keep_extra_turn(self):
+        from opening_turn import opening_units
+        from turn_simulator_dialog import TurnSimulatorDialog
+
+        teams = {
+            'A': [
+                {'hero_id': 30051, 'hero_name': '多琪', 'stats': {'speed': 400}},
+                {'hero_id': 12345, 'hero_name': '队友', 'stats': {'speed': 195}},
+            ],
+            'B': [{'hero_id': 12346, 'hero_name': '敌人', 'stats': {'speed': 375}}],
+        }
+        dialog = TurnSimulatorDialog(self.window, opening_units(teams), 'A')
+        self.addCleanup(dialog.deleteLater)
+
+        def configure(editor):
+            editor.skill.setCurrentIndex(editor.skill.findData('doki'))
+            editor.level.setValue(1)
+            editor.passive_level.setValue(2)
+            editor.extra_picker.setCurrentIndex(editor.extra_picker.findData(1))
+            _, _, strive, hits, _ = editor.condition_rows[2]
+            strive.setChecked(True)
+            hits.setText('2')
+
+        configure(dialog)
+        dialog.play()
+        expected = dialog.last_cast
+        self.assertEqual(dialog.extra_actor, 1)
+        quick = dialog.quick
+        dialog.tabs.setCurrentWidget(quick)
+        quick.full_conditions[0].setChecked(True)
+        quick.rows[1][0].setCurrentIndex(quick.rows[1][0].findData(1))
+        observed = []
+
+        def complete_editor():
+            editor = QApplication.activeModalWidget()
+            try:
+                configure(editor)
+                editor.apply_action.click()
+                observed.append(editor.last_cast)
+            finally:
+                editor.reject() if editor.isVisible() else None
+
+        QTimer.singleShot(0, complete_editor)
+        quick.run_button.click()
+        self.assertEqual(observed, [expected])
+        self.assertIn('多琪 → 队友', quick.order.text())
+        self.assertTrue(any('第 6 次' in title for title, _ in quick.frames))
+        self.assertIs(quick.timeline, quick.playback.timeline)
+
+    def test_turn_simulator_imports_strive_and_resolves_selected_attacks(self):
+        from opening_turn import opening_units
+        from turn_simulator_dialog import TurnSimulatorDialog
+
+        teams = {
+            'A': [{'hero_id': 30051, 'hero_name': '多琪', 'stats': {'speed': 400}}],
+            'B': [
+                {'hero_id': 32451, 'hero_name': '玄骐', 'stats': {'speed': 344},
+                 'matrix_effects_candidates': [
+                     {'name': '奋进', 'threshold': 8, 'confidence': '已对照样本'},
+                 ]},
+                {'hero_id': 12345, 'hero_name': '队友', 'stats': {'speed': 360}},
+                {'hero_id': 12346, 'hero_name': '待确认配置', 'stats': {'speed': 350},
+                 'matrix_effects_candidates': [
+                     {'name': '奋进', 'threshold': 8, 'confidence': '候选'},
+                 ]},
+            ],
+        }
+        dialog = TurnSimulatorDialog(self.window, opening_units(teams), 'A')
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.runners[1].strive)
+        self.assertFalse(dialog.runners[3].strive)
+
+        dialog.condition_rows[1][3].setText('2')
+        dialog.condition_rows[2][3].setText('1')
+        dialog.play()
+        self.assertIn('玄骐', dialog.actor.currentText())
+        self.assertIn('奋进 ×2', dialog.log.toPlainText())
+        self.assertIn('队友受伤', dialog.log.toPlainText())
+        self.assertEqual(dialog.last_cast[1].meter, 118)
+
+    def test_turn_timeline_scrubs_each_doki_pull_and_keeps_extra_action(self):
+        from turn_simulator_dialog import TurnSimulatorDialog
+
+        dialog = TurnSimulatorDialog(self.window, (), None)
+        self.addCleanup(dialog.deleteLater)
+        dialog.load_example()
+        dialog.skill.setCurrentIndex(dialog.skill.findData('doki'))
+        actor = dialog.actor.currentData()
+        dialog.extra_picker.setCurrentIndex(dialog.extra_picker.findData(actor))
+        dialog.play()
+        end = dialog.runners
+        self.assertIn('额外回合', dialog.summary.text())
+        self.assertEqual(dialog.actor.currentData(), actor)
+        self.assertEqual(dialog.frame_slider.maximum(), 11)
+        dialog.frame_slider.setValue(0)
+        self.assertIn('施放前', dialog.frame_label.text())
+        dialog.frame_slider.setValue(1)
+        self.assertIn('第 1 次', dialog.frame_label.text())
+        self.assertNotEqual(dialog.timeline.runners, end)
+        dialog.frame_slider.setValue(dialog.frame_slider.maximum())
+        self.assertEqual(dialog.timeline.runners, end)
+        self.assertFalse(dialog.timeline.grab().isNull())
+        dialog.play()
+        self.assertIsNone(dialog.extra_actor)
+        dialog.undo()
+        self.assertEqual(dialog.extra_actor, actor)
+
+    def test_turn_simulator_imports_shell_and_applies_speed_switch(self):
+        from opening_turn import opening_units
+        from turn_simulator_dialog import TurnSimulatorDialog
+
+        teams = {
+            'A': [
+                {'hero_id': 40901, 'hero_name': '千羽', 'stats': {'speed': 400}},
+                {'hero_id': 12345, 'hero_name': '己方队友', 'stats': {'speed': 300}},
+            ],
+            'B': [
+                {'hero_id': 30051, 'hero_name': '多琪', 'stats': {'speed': 320},
+                 'shells': [{'name': '灯塔', 'confidence': '已对照样本'}]},
+            ],
+        }
+        dialog = TurnSimulatorDialog(self.window, opening_units(teams), 'A')
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.shell_toggle.isChecked())
+        self.assertEqual(dialog.shell_table.rows[2].shell.currentData(), '灯塔')
+        dialog.team_speed_up.setChecked(True)
+        self.assertTrue(dialog.condition_rows[1][0].isChecked())
+        self.assertFalse(dialog.condition_rows[2][0].isChecked())
+        dialog.team_speed_up.setChecked(False)
+        dialog.skill.setCurrentIndex(dialog.skill.findData('qianyu'))
+        dialog.speed_effects.setChecked(False)
+        dialog.shell_table.rows[2].damage.setValue(21)
+        dialog.play()
+        self.assertEqual(dialog.last_cast[1].speed_up_turns, 0)
+        self.assertEqual(dialog.last_cast[2].meter, 115)
+        self.assertIn('灯塔', dialog.log.toPlainText())
+        self.assertTrue(any('灯塔' in name for name, _ in dialog.frames))
+        dialog.undo()
+        self.assertEqual(dialog.shell_table.rows[2].counter.value(), 0)
+        dialog.skill.setCurrentIndex(dialog.skill.findData('qianyu'))
+        dialog.speed_effects.setChecked(True)
+        dialog.play()
+        self.assertEqual(dialog.last_cast[1].speed_up_turns, 2)
+
+    def test_dreamguide_window_edits_current_action_and_adds_timeline_frames(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QSpinBox
+        from opening_turn import opening_units
+        from turn_simulator_dialog import TurnSimulatorDialog
+
+        teams = {
+            'A': [
+                {'hero_id': 40901, 'hero_name': '千羽', 'stats': {'speed': 420}},
+                {'hero_id': 31253, 'hero_name': '芙蕾雅', 'stats': {'speed': 350}},
+            ],
+            'B': [{'hero_id': 12345, 'hero_name': '敌方', 'stats': {'speed': 380}}],
+        }
+        dialog = TurnSimulatorDialog(self.window, opening_units(teams), 'A')
+        self.addCleanup(dialog.deleteLater)
+        dialog.skill.setCurrentIndex(dialog.skill.findData('qianyu'))
+        self.assertIn('2 次', dialog.rally_buffs.text())
+        found = {}
+
+        def edit_buffs():
+            popup = QApplication.activeModalWidget()
+            try:
+                fields = {i: popup.findChild(QSpinBox, f'buffGains{i}') for i in range(3)}
+                found['prefill'] = fields[1].value()
+                found['enemy'] = fields[2]
+                fields[1].setValue(2)
+            finally:
+                popup.accept()
+        QTimer.singleShot(0, edit_buffs)
+        dialog.rally_buffs.click()
+        self.assertEqual(found['prefill'], 1)
+        self.assertIsNone(found['enemy'])
+        self.assertIn('3 次', dialog.rally_buffs.text())
+        before = dialog.runners[1].meter
+        dialog.play()
+        self.assertEqual(dialog.last_cast[1].meter - before, 16)
+        self.assertEqual(dialog.buff_gains, {})
+        frames = [name for name, _ in dialog.frames if name.startswith('梦引')]
+        self.assertEqual(len(frames), 2)
+        self.assertIn('2 个增益', frames[-1])
 
     def test_eight_character_layout_adapts_to_long_attribute_headings(self):
         # Stress heading and number widths independently: a fixed three-column

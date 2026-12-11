@@ -2,6 +2,18 @@
   "schema": "etheria-ui-art-v1",
   "source": "用户提供的游戏图鉴，按可读名称裁取；不含账号、库存和截图界面",
   "heroes": {
+    "女王·迪兹": {
+      "atlas": "ss7-portraits.png",
+      "rect": [0, 0, 192, 192]
+    },
+    "婕克·欧": {
+      "atlas": "ss7-portraits.png",
+      "rect": [192, 0, 192, 192]
+    },
+    "索尔＝巴德凯": {
+      "atlas": "ss7-portraits.png",
+      "rect": [384, 0, 192, 192]
+    },
     "达罗斯": {
       "atlas": "darros.png",
       "rect": [0, 0, 192, 192]
@@ -854,6 +866,22 @@
     }
   },
   "shells": {
+    "萤灯使者": {
+      "atlas": "ss7-portraits.png",
+      "rect": [0, 192, 192, 192]
+    },
+    "蔷薇螳螂": {
+      "atlas": "ss7-portraits.png",
+      "rect": [192, 192, 192, 192]
+    },
+    "幻影之狐": {
+      "atlas": "ss7-portraits.png",
+      "rect": [384, 192, 192, 192]
+    },
+    "熔钢斗士": {
+      "atlas": "ss7-portraits.png",
+      "rect": [576, 192, 192, 192]
+    },
     "超新星": {
       "atlas": "shells.jpg",
       "rect": [

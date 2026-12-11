@@ -25,6 +25,24 @@ class MappingBoundaries(unittest.TestCase):
         self.unit['effects_raw'] = [39008533]
         self.assertEqual(project_unit(self.unit,self.mappings)['shells'],[])
 
+    def test_ss7_observed_heroes_and_shells_and_next_skin_lookup(self):
+        cases = (
+            (32901, '女王·迪兹', (39012533, 39012534), '蔷薇螳螂'),
+            (32952, '婕克·欧', (39014533,), '幻影之狐'),
+            (32851, '索尔＝巴德凯', (5459101, 5459102), '熔钢斗士'),
+            (32501, '西尔维娅', (5457101, 5457102), '萤灯使者'),
+        )
+        for hero_id, hero, effects, shell in cases:
+            with self.subTest(hero_id=hero_id):
+                old = dict(self.unit, hero_id=hero_id, effects_raw=list(effects),
+                           unknown_shell_effects=list(effects), shells=[])
+                for variant in (hero_id, hero_id + 1):
+                    projected = project_unit(dict(old, hero_id=variant), self.mappings)
+                    self.assertEqual(projected['hero_name'], hero)
+                    self.assertEqual(shell_text(projected), shell)
+                    self.assertEqual(projected['unknown_shell_effects'], [])
+                self.assertEqual(old['unknown_shell_effects'], list(effects))
+
     def test_configuration_fallback_and_exact_override(self):
         self.assertEqual(shell_config_name(self.mappings,54245),'万魔法典')
         self.assertEqual(shell_config_name(self.mappings,54244),'万魔法典 [同类推定]')

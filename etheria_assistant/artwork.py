@@ -22,9 +22,9 @@ def catalogue():
     except (OSError,ValueError):return {}
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=5)
 def atlas(name):
-    return QPixmap(str(ROOT/name)) if name in ('heroes.jpg','shells.jpg','matrices.png','darros.png') else QPixmap()
+    return QPixmap(str(ROOT/name)) if name in ('heroes.jpg','shells.jpg','matrices.png','darros.png','ss7-portraits.png') else QPixmap()
 
 
 @lru_cache(maxsize=512)

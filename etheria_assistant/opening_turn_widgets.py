@@ -104,12 +104,13 @@ class OpeningTurnTrack(QWidget):
 
 
 class OpeningTurnStrip(QFrame):
-    def __init__(self):
+    def __init__(self, analysis=None):
         super().__init__()
         self.setObjectName('openingTurnStrip')
         self.rows = []
         self.own_team = None
         self.portraits = {}
+        self.analysis = analysis
         layout = QHBoxLayout(self)
         layout.setContentsMargins(9, 3, 9, 3)
         layout.setSpacing(10)
@@ -118,11 +119,15 @@ class OpeningTurnStrip(QFrame):
         self.title = QLabel('面板速度')
         self.title.setObjectName('openingTurnTitle')
         controls.addWidget(self.title)
-        self.forecast = QPushButton('首动推演')
-        self.forecast.setObjectName('openingMode')
-        self.forecast.setCheckable(True)
-        self.forecast.setToolTip('查看第一人预计到达 100% 时的行动进度。')
-        self.forecast.toggled.connect(self.render_track)
+        self.forecast = QPushButton('行动条分析' if analysis else '首动推演')
+        self.forecast.setObjectName('primary' if analysis else 'openingMode')
+        if analysis:
+            self.forecast.setMinimumWidth(108)
+            self.forecast.setToolTip('打开首动推演、逐回合推演和前三动快推。')
+            self.forecast.clicked.connect(analysis)
+        else:
+            self.forecast.setCheckable(True)
+            self.forecast.toggled.connect(self.render_track)
         controls.addWidget(self.forecast)
         layout.addLayout(controls)
         self.track = OpeningTurnTrack()
@@ -130,10 +135,15 @@ class OpeningTurnStrip(QFrame):
         self.hide()
 
     def set_roster(self, teams, own_team, portraits):
-        self.rows = opening_units(teams)
+        self.set_rows(opening_units(teams), own_team, portraits)
+
+    def set_rows(self, rows, own_team, portraits):
+        self.rows = rows
         self.own_team = own_team
         self.portraits = portraits
-        self.setVisible(bool(self.rows))
+        self.setVisible(bool(self.rows) or self.analysis is not None)
+        self.title.setVisible(bool(self.rows))
+        self.track.setVisible(bool(self.rows))
         self.render_track()
 
     def render_track(self):
@@ -149,7 +159,7 @@ class OpeningTurnStrip(QFrame):
                      '到线待定' if arrival is None else '首次到线')
         self.title.setText(title)
         self.title.setToolTip('面板同速且开场行动进度相同时随机先动。'
-                              '推演按速度连续累积，计入戍卫触发的梦引。冲坡效果待实战验证。')
+                              '推演按速度连续累积，计入芙蕾雅梦引、已确认戍卫与迪兹的开场拉条。')
         ordered = sorted(self.rows, key=lambda row: (row.speed is None, -(row.speed or 0)))
         if arrival is not None:
             ordered.sort(key=lambda row: row.advance + row.speed * arrival)
@@ -160,7 +170,7 @@ class OpeningTurnStrip(QFrame):
             speed = f'{float(row.speed):.2f}'.rstrip('0').rstrip('.') if row.speed is not None else '—'
             tooltip = f"{team_name} · {row.unit['hero_name']} · 面板速度 {speed}"
             if row.advance:
-                tooltip += f'\n戍卫触发梦引 · 行动进度 +{row.advance} 个百分点'
+                tooltip += f'\n开场 {row.advance}%\n{row.advance_description}'
             progress = row.advance + row.speed * arrival if arrival is not None else None
             if forecast:
                 value = f'{int(progress * 10) / 10:g}%' if progress is not None else '—'

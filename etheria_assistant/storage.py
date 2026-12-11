@@ -856,13 +856,17 @@ def project_unit(unit, mappings, annotation=None):
     out = copy.deepcopy(unit)
     out['hero_name'] = mappings['heroes'].get(str(unit['hero_id']), f"角色 #{unit['hero_id']}")
     out['shells'] = []
+    out['unknown_shell_effects'] = []
     out['matrix_effects_candidates'] = []
     out['imprints'] = mapped_imprints(unit['effects_raw'],mappings)
     out['extra_attributes'] = decode_extra_attributes(unit.get('attributes_raw'))
     for effect in unit['effects_raw']:
         shell = shell_effect_mapping(mappings, effect)
-        if shell and shell not in out['shells']:
-            out['shells'].append(copy.deepcopy(shell))
+        if shell:
+            if shell not in out['shells']:
+                out['shells'].append(copy.deepcopy(shell))
+        elif 38_000_000 <= effect < 40_000_000:
+            out['unknown_shell_effects'].append(effect)
         matrix = mappings['matrix_effects'].get(str(effect))
         if matrix:
             out['matrix_effects_candidates'].append(dict(matrix, effect_id=effect))

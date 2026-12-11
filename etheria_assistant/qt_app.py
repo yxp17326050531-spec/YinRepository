@@ -31,6 +31,7 @@ from artwork import catalogue, hero_portrait, read_portrait_png, suspected_hero_
 from battle_widgets import (BATTLE_ATTRIBUTE_GROUPS, DEFAULT_BATTLE_ATTRIBUTE_KEYS,
                             normalize_battle_attribute_keys, unit_card)
 from opening_turn_widgets import OpeningTurnStrip
+from turn_simulator_dialog import TurnSimulatorDialog
 from equipment import (project_gear, attribute_text, matches_gear, normalize_filters,
                        filter_options, filter_summary, RARITIES, UNKNOWN, ATTRIBUTES,
                        normalize_sort, sort_gear, gear_sort_value)
@@ -41,7 +42,7 @@ from preset_widgets import MappingPresetDialog, ScoringPresetDialog
 from components import project_component, attribute_text as component_attribute_text, component_detail as component_detail_text
 from battle_attributes import decode_extra_attributes, pending_attributes, pending_text, extra_text
 
-VERSION='2.11.32-calc-test'
+VERSION='2.11.33-calc-test'
 DEFAULT_HIDDEN_GEAR_COLUMNS = ('源器编号', '稀有度', '初始副属性', '装备关联', '用途倾向')
 INVENTORY_CATEGORIES = {'gear': '源器', 'shells': '智壳', 'components': '元件', 'heroes': '角色配装'}
 CATEGORIES={'角色编号':'heroes','智壳配置编号':'shell_configs','智壳战斗效果编号':'shell_effects',
@@ -238,6 +239,14 @@ class MainWindow(QMainWindow):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(8); self.stack.addWidget(page); return layout
     def card(self):
         card=QFrame(); card.setObjectName('card'); layout=QVBoxLayout(card); layout.setContentsMargins(14,14,14,14); layout.setSpacing(12); return card,layout
+    def show_turn_simulator(self, *, example=False):
+        dialog = TurnSimulatorDialog(self, self.opening_turn.rows, self.opening_turn.own_team,
+                                     self.opening_turn.portraits)
+        if example:
+            dialog.load_example()
+        dialog.exec()
+        dialog.deleteLater()
+
     def build_battle(self):
         layout=self.page();layout.setSpacing(6);bar=QHBoxLayout();bar.setSpacing(6)
         self.previous_battle=self.action('‹',lambda:self.step_battle(1));self.previous_battle.setToolTip('上一场 · Alt+左');bar.addWidget(self.previous_battle)
@@ -256,7 +265,8 @@ class MainWindow(QMainWindow):
         self.capture_info=label('尚未开始本次采集','hint');self.capture_info.setParent(self.stack.widget(0));self.capture_info.hide()
         QShortcut(QKeySequence('Alt+Left'),self,activated=lambda:self.step_battle(1) if self.stack.currentIndex()==0 else None)
         QShortcut(QKeySequence('Alt+Right'),self,activated=lambda:self.step_battle(-1) if self.stack.currentIndex()==0 else None)
-        self.opening_turn = OpeningTurnStrip()
+        self.opening_turn = OpeningTurnStrip(self.show_turn_simulator)
+        self.turn_simulator_button = self.opening_turn.forecast
         scroll=QScrollArea();self.battle_scroll=scroll;scroll.setWidgetResizable(True);scroll.setFrameShape(QFrame.Shape.NoFrame);layout.addWidget(scroll,1)
         layout.addWidget(self.opening_turn)
         content=QWidget();body=QVBoxLayout(content);body.setContentsMargins(0,0,0,0);body.setSpacing(0);scroll.setWidget(content)
@@ -1376,7 +1386,10 @@ def main():
     from storage import data_directory
     try:
         with RuntimeLock(data_directory()):
-            window=MainWindow(); window.show(); return app.exec()
+            window=MainWindow(); window.show()
+            if '--turn-preview' in sys.argv:
+                QTimer.singleShot(0, lambda: window.show_turn_simulator(example=True))
+            return app.exec()
     except RuntimeError as exc:
         QMessageBox.information(None,'伊瑟 · 对局助手',str(exc)); return 1
 

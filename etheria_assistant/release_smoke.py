@@ -13,6 +13,7 @@ def run(report):
         from storage import Archive
         from core import load_mappings
         from artwork import catalogue,portrait
+        from turn_simulator_dialog import TurnSimulatorDialog
         app=QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:
             try:
@@ -33,7 +34,24 @@ def run(report):
                 window.theme_picker.setCurrentIndex(window.theme_picker.findData('classic'))
                 if window.overview_header.property('decorated') or archive.settings().get('interface_theme') != 'classic':
                     raise RuntimeError('Interface theme switch failed')
-                result={'ok':True,'version':VERSION,'check':'Qt startup, isolated archive, mappings, artwork and themes'}
+                dialog=TurnSimulatorDialog(window, (), None)
+                dialog.load_example()
+                if window.turn_simulator_button.text() != '行动条分析':
+                    raise RuntimeError('Combined action timeline entry is missing')
+                quick=dialog.quick
+                quick.rows[0][1].setCurrentIndex(quick.rows[0][1].findData('doki'))
+                quick.run_button.click()
+                if quick.slider.maximum() < 9 or not quick.playback.button.isEnabled():
+                    raise RuntimeError('Quick action playback is missing detailed steps')
+                dialog.skill.setCurrentIndex(dialog.skill.findData('doki'))
+                dialog.play()
+                if dialog.frame_slider.maximum() < 9:
+                    raise RuntimeError('Doki action timeline missing steps')
+                dialog.frame_slider.setValue(1)
+                if '第 1 次' not in dialog.frame_label.text() or dialog.timeline.grab().isNull():
+                    raise RuntimeError('Action timeline slider failed')
+                dialog.close()
+                result={'ok':True,'version':VERSION,'check':'Qt startup, isolated archive, artwork, themes and action timeline'}
             finally:
                 if window:window.close();app.processEvents()
                 if archive:
